@@ -30,6 +30,7 @@ module eos
 !    23 = Hypervelocity Impact of solids-fluids from Tillotson EOS (Tillotson 1962 - implemented by Brundage A. 2013
 !    24 = read tabulated eos (for use with icooling == 9)
 !    25 = sharp gradient eos for atmosphere boundary simulations
+!    26 = same as 25, but for oblate boundaries
 !
 ! :References:
 !    Lodato & Pringle (2007)
@@ -58,12 +59,13 @@ module eos
  use dim,           only:gr,do_radiation
  use eos_gasradrec, only:irecomb
  implicit none
- integer, parameter, public :: maxeos = 25
+ integer, parameter, public :: maxeos = 26
  real,               public :: polyk, polyk2, gamma
  real,               public :: qfacdisc = 0.75, qfacdisc2 = 0.75
  real,               public :: cs_min = 0.0
  logical,            public :: extract_eos_from_hdr = .false.
  integer,            public :: isink = 0.
+ real,               public :: rotW = 0.
 
  public  :: equationofstate,setpolyk,eosinfo,get_mean_molecular_weight
  public  :: get_TempPresCs,get_spsound,get_temperature,get_pressure,get_cv
@@ -549,6 +551,32 @@ case(25)
     spsoundi = sqrt(ponrhoi)
     tempi    = temperature_coef*mui*ponrhoi
 
+case(26)
+!
+!--Locally isothermal disc as in Lodato & Pringle (2007) where
+!
+!  :math:`P = c_s^2 (r) \rho`
+!
+!  sound speed (temperature) is prescribed as a function of radius using:
+!
+!  :math:`c_s = c_{s,0} r^{-q}` where :math:`r = \sqrt{x^2 + y^2 + z^2}`
+!
+!  plus a sharp gradient atmosphere interior to the object's radius. Pressure
+!  prescriptions match at the surface.
+!  The xy plane is stretched according to the oblateness
+
+    r2 = (xi/(1+rotW**2/2)-xyzmh_ptmass(1,isink))**2 + (yi/(1+rotW**2/2)-xyzmh_ptmass(2,isink))**2 + &
+                      (zi-xyzmh_ptmass(3,isink))**2
+    if (sqrt(r2) > xyzmh_ptmass(iReff, isink)) then
+       ponrhoi  = polyk*(r2)**(-qfacdisc) ! polyk is cs^2, so this is (R^2)^(-q)
+    else
+       ponrhoi  = polyk*(xyzmh_ptmass(iReff, isink))**(2*(qfacdisc2-qfacdisc))*(r2)**(-qfacdisc2)
+    endif
+    ponrhoi = max(ponrhoi, cs_min*cs_min)
+    spsoundi = sqrt(ponrhoi)
+    tempi    = temperature_coef*mui*ponrhoi
+
+
  case default
     spsoundi = 0. ! avoids compiler warnings
     ponrhoi  = 0.
@@ -591,7 +619,7 @@ subroutine init_eos(eos_type,ierr)
  temperature_coef = unit_velocity**2  / Rg
 
  select case(eos_type)
- case(6,25)
+ case(6,25,26)
     !
     !--Check that if using ieos=6, then isink is set properly
     !
@@ -1332,7 +1360,7 @@ subroutine setpolyk(eos_type,iprint,utherm,xyzhi,npart)
        + xyzhi(3,ipart)*xyzhi(3,ipart)
     polykalt = 2./3.*utherm(ipart)*r2**qfacdisc
 
- case(6,25)
+ case(6,25,26)
 !
 !--locally isothermal disc as in Lodato & Pringle (2007), centered on specified sink particle
 !   cs = cs_0*R^(-q) -- polyk is cs^2, so this is (R^2)^(-q)
@@ -1444,7 +1472,7 @@ logical function eos_requires_isothermal(ieos)
  integer, intent(in) :: ieos
 
  select case(ieos)
- case(1,3,6,7,8,13,14,21,25)
+ case(1,3,6,7,8,13,14,21,25,26)
     eos_requires_isothermal = .true.
  case default
     !case(2,5,4,10,11,12,15,16,17,20,22,23,24,9)
@@ -1556,7 +1584,7 @@ subroutine eosinfo(eos_type,iprint)
     else
        write(iprint,*) 'ERROR: eos = 5,17 cannot assume isothermal conditions'
     endif
- case(6,25)
+ case(6,25,26)
     write(iprint,"(/,a,i2,a,f10.6,a,f10.6)") ' Locally (on sink ',isink, &
           ') isothermal eos (R_sph): cs^2_0 = ',polyk,' qfac = ',qfacdisc
  case(8)
